@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="it" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Analitica: Autori e Autrici Sanremo 2026</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: { 900: '#0b1120', 800: '#1e293b', 700: '#334155' },
+                        male: '#14b8a6',   // Teal (Ottanio) per autori
+                        female: '#a855f7', // Purple (Viola) per autrici
+                        song: '#64748b'    // Slate (Grigio) per le canzoni
+                    },
+                    fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Vis-Network per Rete fisica -->
+    <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    <!-- Chart.js per la Pie Chart -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        
+        body { background-color: #0b1120; color: #f8fafc; overflow: hidden; height: 100vh; width: 100vw; margin: 0; padding: 0; display: flex; flex-direction: column; }
+        
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        .vis-network:focus { outline: none; }
+        
+        /* Tooltip Custom Completamente sganciato da vis.js e Chart.js */
+        #custom-tooltip {
+            position: fixed;
+            visibility: hidden;
+            opacity: 0;
+            padding: 16px;
+            font-family: 'Inter', sans-serif;
+            font-size: 17px; /* Aumentato ulteriormente */
+            color: #f8fafc;
+            background-color: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(12px);
+            border: 1px solid #334155;
+            border-radius: 12px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+            pointer-events: none;
+            z-index: 9999;
+            line-height: 1.5;
+            max-width: 340px;
+            transition: opacity 0.2s ease, transform 0.1s ease;
+        }
+        
+        .list-item { transition: all 0.2s ease; border-left: 3px solid transparent; }
+        .list-item:hover { background-color: #1e293b; cursor: pointer; border-left-color: #cbd5e1; }
+    </style>
+</head>
+<body class="flex flex-col h-screen w-screen">
+
+    <!-- HEADER SLIM FULL WIDTH - Ingrandito a h-24 -->
+    <header class="h-24 shrink-0 flex justify-between items-center bg-dark-800 border-b border-dark-700 px-8 shadow-md z-10">
+        <div class="flex items-center gap-4">
+            <!-- Pulsante per aprire/chiudere la sidebar -->
+            <button onclick="toggleSidebar()" class="p-3 bg-dark-900 border border-dark-700 hover:bg-dark-700 rounded-lg text-slate-300 transition-colors flex items-center justify-center shadow-sm" title="Mostra/Nascondi Pannello Analitico">
+                <i id="sidebarToggleIcon" class="ph ph-sidebar-simple text-3xl"></i>
+            </button>
+
+            <div class="bg-gradient-to-br from-teal-500 to-purple-600 p-3 rounded-lg ml-2">
+                <i class="ph-fill ph-graph text-white text-3xl"></i>
+            </div>
+            <div>
+                <!-- Titolo ingrandito a text-3xl -->
+                <h1 class="text-3xl font-bold text-white leading-tight tracking-tight">Sanremo 2026: gli <span class="text-[#14b8a6]">autori</span> e le <span class="text-[#a855f7]">autrici</span> dei brani</h1>
+            </div>
+        </div>
+        
+        <div class="flex items-center gap-4">
+            <!-- Filtri e bottoni ingranditi a text-lg -->
+            <div class="bg-dark-900 flex items-center px-4 py-2 rounded-md border border-dark-700">
+                <i class="ph ph-faders text-slate-400 mr-2 text-lg"></i>
+                <select id="filterSelect" class="bg-transparent text-lg text-slate-200 font-medium focus:outline-none cursor-pointer" onchange="applyFilter()">
+                    <option value="1" selected class="bg-dark-800">Tutti i Nodi</option>
+                    <option value="2" class="bg-dark-800">Evidenzia Hub (≥ 2 brani)</option>
+                </select>
+            </div>
+            <button onclick="resetView()" class="px-5 py-2 bg-slate-700 hover:bg-slate-600 rounded-md text-lg font-semibold transition-colors flex items-center gap-2">
+                <i class="ph ph-arrows-out-simple text-xl"></i> Centra Rete
+            </button>
+        </div>
+    </header>
+
+    <!-- MAIN WORKSPACE -->
+    <main class="flex flex-row flex-1 overflow-hidden relative">
+        
+        <!-- TOOLTIP CUSTOM -->
+        <div id="custom-tooltip"></div>
+        
+        <!-- LEFT: SIDEBAR ANALITICA (Allargata a 520px per testi più grandi) -->
+        <section id="sidebar" class="w-[520px] shrink-0 bg-dark-800 border-r border-dark-700 flex flex-col z-10 shadow-[10px_0_20px_rgba(0,0,0,0.2)] transition-all duration-500 ease-in-out ml-0">
+            
+            <!-- OVERVIEW: PIE CHART -->
+            <div class="p-5 border-b border-dark-700 bg-dark-800/80 backdrop-blur flex items-center justify-between shrink-0">
+                <div>
+                    <!-- Titolo text-lg e descrizioni text-sm -->
+                    <h2 class="font-bold flex items-center gap-2 text-slate-100 text-lg mb-1">
+                        <i class="ph-fill ph-chart-pie-slice text-slate-400 text-2xl"></i> Distribuzione per genere
+                    </h2>
+                    <p class="text-sm text-slate-400 ml-8 leading-snug">Clicca su una delle due fette<br>per illuminare i punti.</p>
+                </div>
+                <div class="relative w-28 h-28">
+                    <canvas id="genderPieChart"></canvas>
+                </div>
+            </div>
+
+            <!-- RANK 1: Autori -->
+            <div class="flex-1 flex flex-col overflow-hidden">
+                <div class="p-5 border-b border-dark-700 bg-dark-800/80 backdrop-blur flex flex-col shrink-0 gap-1.5">
+                    <h2 class="font-bold flex items-center gap-2 text-slate-100 text-lg">
+                        <i class="ph-fill ph-pen-nib text-slate-400 text-2xl"></i> Numeri di brani per autori e autrici
+                    </h2>
+                    <p class="text-sm text-slate-400 ml-8">Clicca sull'autore o l'autrice per vedere dove si trova</p>
+                </div>
+                <div id="authorRanking" class="p-4 overflow-y-auto flex-1 space-y-3"></div>
+            </div>
+
+            <!-- RANK 2: Affollamento Canzoni -->
+            <div class="flex-1 flex flex-col overflow-hidden border-t-4 border-dark-900">
+                <div class="p-5 border-b border-dark-700 bg-dark-800/80 backdrop-blur flex flex-col shrink-0 gap-1.5">
+                    <h2 class="font-bold flex items-center gap-2 text-slate-100 text-lg">
+                        <i class="ph-fill ph-users-three text-slate-400 text-2xl"></i> Numero di autori e autrici per brano
+                    </h2>
+                    <p class="text-sm text-slate-400 ml-8">Clicca sul brano per vedere dove si trova</p>
+                </div>
+                <div id="songRanking" class="p-4 overflow-y-auto flex-1 space-y-3"></div>
+            </div>
+        </section>
+
+        <!-- RIGHT: GRAFO FULL SPACE -->
+        <section class="flex-1 bg-dark-900 relative">
+            <!-- Legenda Genere - Testi text-lg -->
+            <div class="absolute bottom-8 right-8 z-10 bg-dark-800/95 backdrop-blur-md border border-dark-700 p-5 rounded-xl shadow-2xl max-w-sm pointer-events-none">
+                <h3 class="text-base font-bold text-slate-300 uppercase tracking-wider mb-3">Legenda</h3>
+                <div class="flex flex-col gap-3 text-lg text-slate-200">
+                    <div class="flex items-center gap-3">
+                        <div class="w-4 h-4 rounded-full bg-[#a855f7] shadow-[0_0_8px_rgba(168,85,247,0.6)]"></div> 
+                        <span>Autrice</span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <div class="w-4 h-4 rounded-full bg-[#14b8a6] shadow-[0_0_8px_rgba(20,184,166,0.6)]"></div> 
+                        <span>Autore</span>
+                    </div>
+                    <div class="flex items-center gap-3 mt-1">
+                        <div class="w-4 h-4 rounded-sm bg-[#64748b]"></div> 
+                        <span class="text-slate-400">Brano</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div id="network_graph" class="w-full h-full"></div>
+        </section>
+
+    </main>
+
+    <script>
+        // Dataset Originale Completo
+        const rawData = [
+            { autore: "Rosalba Pippa (Arisa)", canzone: "Magica favola", artista: "Arisa" },
+            { autore: "Giuseppe Anastasi", canzone: "Magica favola", artista: "Arisa" },
+            { autore: "Marco Cantagalli (Galeffi)", canzone: "Magica favola", artista: "Arisa" },
+            { autore: "Fabio Dalè", canzone: "Magica favola", artista: "Arisa" },
+            { autore: "Carlo Frigerio", canzone: "Magica favola", artista: "Arisa" },
+            { autore: "L. Cerri", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "A. Spigaroli", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "M. Ungarelli", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "Nesli", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "C.A. Dolci", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "D. Piccirillo", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "F. Rossi", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "S. Borrelli", canzone: "Resta con me", artista: "Bambole di Pezza" },
+            { autore: "Chiello", canzone: "Ti penso sempre", artista: "Chiello" },
+            { autore: "T. Ottomano", canzone: "Ti penso sempre", artista: "Chiello" },
+            { autore: "F. Cigarini", canzone: "Ti penso sempre", artista: "Chiello" },
+            { autore: "S. Cigarini", canzone: "Ti penso sempre", artista: "Chiello" },
+            { autore: "M. Pigoni", canzone: "Ti penso sempre", artista: "Chiello" },
+            { autore: "Jacopo D'Amico (Dargen D'Amico)", canzone: "AI AI", artista: "Dargen D'Amico" },
+            { autore: "Edwyn Roberts", canzone: "AI AI", artista: "Dargen D'Amico" },
+            { autore: "Gianluigi Fazio", canzone: "AI AI", artista: "Dargen D'Amico" },
+            { autore: "Paolo Bagni", canzone: "AI AI", artista: "Dargen D'Amico" },
+            { autore: "Margherita Carducci (Ditonellapiaga)", canzone: "Che fastidio!", artista: "Ditonellapiaga" },
+            { autore: "E. Castroni", canzone: "Che fastidio!", artista: "Ditonellapiaga" },
+            { autore: "E. Ruzzi", canzone: "Che fastidio!", artista: "Ditonellapiaga" },
+            { autore: "A. Casagni", canzone: "Che fastidio!", artista: "Ditonellapiaga" },
+            { autore: "Eddie Brock", canzone: "Avvoltoi", artista: "Eddie Brock" },
+            { autore: "Lorenzo Iaschi", canzone: "Avvoltoi", artista: "Eddie Brock" },
+            { autore: "Vincenzo Leone", canzone: "Avvoltoi", artista: "Eddie Brock" },
+            { autore: "Edwyn Roberts", canzone: "Voilà", artista: "Elettra Lamborghini" },
+            { autore: "Andrea Bonomo", canzone: "Voilà", artista: "Elettra Lamborghini" },
+            { autore: "Pietro Celona", canzone: "Voilà", artista: "Elettra Lamborghini" },
+            { autore: "Enrico Nigiotti", canzone: "Ogni volta che non so volare", artista: "Enrico Nigiotti" },
+            { autore: "Luigi De Crescenzo (Pacifico)", canzone: "Ogni volta che non so volare", artista: "Enrico Nigiotti" },
+            { autore: "Fabiano Pagnozzi", canzone: "Ogni volta che non so volare", artista: "Enrico Nigiotti" },
+            { autore: "Ermal Meta", canzone: "Stella stellina", artista: "Ermal Meta" },
+            { autore: "Gianni Pollex", canzone: "Stella stellina", artista: "Ermal Meta" },
+            { autore: "Dario Faini (Dardust)", canzone: "Stella stellina", artista: "Ermal Meta" },
+            { autore: "Federico Lucia (Fedez)", canzone: "Male necessario", artista: "Fedez & Marco Masini" },
+            { autore: "Marco Masini", canzone: "Male necessario", artista: "Fedez & Marco Masini" },
+            { autore: "Alessandro La Cava", canzone: "Male necessario", artista: "Fedez & Marco Masini" },
+            { autore: "Federica Abbate", canzone: "Male necessario", artista: "Fedez & Marco Masini" },
+            { autore: "Antonio Iammarino", canzone: "Male necessario", artista: "Fedez & Marco Masini" },
+            { autore: "N. Lazzarin", canzone: "Male necessario", artista: "Fedez & Marco Masini" },
+            { autore: "Stefano Tartaglino", canzone: "Il meglio di me", artista: "Francesco Renga" },
+            { autore: "Antonio Caputo", canzone: "Il meglio di me", artista: "Francesco Renga" },
+            { autore: "Simone Enrico Reo", canzone: "Il meglio di me", artista: "Francesco Renga" },
+            { autore: "Mattia Davì", canzone: "Il meglio di me", artista: "Francesco Renga" },
+            { autore: "Francesco Renga", canzone: "Il meglio di me", artista: "Francesco Renga" },
+            { autore: "Davida Sartore", canzone: "Il meglio di me", artista: "Francesco Renga" },
+            { autore: "Fulminacci", canzone: "Stupida sfortuna", artista: "Fulminacci" },
+            { autore: "P. Paroletti", canzone: "Stupida sfortuna", artista: "Fulminacci" },
+            { autore: "Alessandro Aleotti (J-Ax)", canzone: "Italia Starter Pack", artista: "J-Ax" },
+            { autore: "Andrea Bonomo", canzone: "Italia Starter Pack", artista: "J-Ax" },
+            { autore: "Lorenzo Buso", canzone: "Italia Starter Pack", artista: "J-Ax" },
+            { autore: "LDA", canzone: "Poesie clandestine", artista: "LDA & Aka 7even" },
+            { autore: "AKA 7even", canzone: "Poesie clandestine", artista: "LDA & Aka 7even" },
+            { autore: "A. Caiazza", canzone: "Poesie clandestine", artista: "LDA & Aka 7even" },
+            { autore: "V. Petrozzino", canzone: "Poesie clandestine", artista: "LDA & Aka 7even" },
+            { autore: "M. Villano", canzone: "Poesie clandestine", artista: "LDA & Aka 7even" },
+            { autore: "R. Romito", canzone: "Poesie clandestine", artista: "LDA & Aka 7even" },
+            { autore: "F. D'Alessio", canzone: "Poesie clandestine", artista: "LDA & Aka 7even" },
+            { autore: "Leo Gassmann", canzone: "Naturale", artista: "Leo Gassmann" },
+            { autore: "Alessandro Casali", canzone: "Naturale", artista: "Leo Gassmann" },
+            { autore: "Francesco Savini", canzone: "Naturale", artista: "Leo Gassmann" },
+            { autore: "Mattia Davì", canzone: "Naturale", artista: "Leo Gassmann" },
+            { autore: "Claudia Lagona (Levante)", canzone: "Sei tu", artista: "Levante" },
+            { autore: "Luca Imprudente (Luchè)", canzone: "Labirinto", artista: "Luchè" },
+            { autore: "Davide Petrella", canzone: "Labirinto", artista: "Luchè" },
+            { autore: "Stefano Tognini (Zef)", canzone: "Labirinto", artista: "Luchè" },
+            { autore: "R. Castagnola", canzone: "Labirinto", artista: "Luchè" },
+            { autore: "Malika Ayane", canzone: "Animali notturni", artista: "Malika Ayane" },
+            { autore: "Edwyn Roberts", canzone: "Animali notturni", artista: "Malika Ayane" },
+            { autore: "Stefano Marletta", canzone: "Animali notturni", artista: "Malika Ayane" },
+            { autore: "Merk & Kremont", canzone: "Animali notturni", artista: "Malika Ayane" },
+            { autore: "Luca Faraone", canzone: "Animali notturni", artista: "Malika Ayane" },
+            { autore: "Sara Mattei (Mara Sattei)", canzone: "Le cose che non sai di me", artista: "Mara Sattei" },
+            { autore: "Davide Mattei (thasup)", canzone: "Le cose che non sai di me", artista: "Mara Sattei" },
+            { autore: "Alessandro Donadei", canzone: "Le cose che non sai di me", artista: "Mara Sattei" },
+            { autore: "Enrico Brun", canzone: "Le cose che non sai di me", artista: "Mara Sattei" },
+            { autore: "Letizia Cesarini (Maria Antonietta)", canzone: "La felicità e basta", artista: "Maria Antonietta & Colombre" },
+            { autore: "Giovanni Imparato (Colombre)", canzone: "La felicità e basta", artista: "Maria Antonietta & Colombre" },
+            { autore: "Francesco Catitti (Katoo)", canzone: "La felicità e basta", artista: "Maria Antonietta & Colombre" },
+            { autore: "Michele Bravi", canzone: "Prima o poi", artista: "Michele Bravi" },
+            { autore: "Rondine", canzone: "Prima o poi", artista: "Michele Bravi" },
+            { autore: "Gianmarco Grande", canzone: "Prima o poi", artista: "Michele Bravi" },
+            { autore: "William Mezzanotte (Nayt)", canzone: "Prima che", artista: "Nayt" },
+            { autore: "Stefano Tognini (Zef)", canzone: "Prima che", artista: "Nayt" },
+            { autore: "Giovanni Caccamo", canzone: "Opera", artista: "Patty Pravo" },
+            { autore: "Raffaele Riefoli (Raf)", canzone: "Ora e per sempre", artista: "Raf" },
+            { autore: "Samuele Riefoli", canzone: "Ora e per sempre", artista: "Raf" },
+            { autore: "Sal Da Vinci", canzone: "Per sempre sì", artista: "Sal Da Vinci" },
+            { autore: "Francesco Da Vinci", canzone: "Per sempre sì", artista: "Sal Da Vinci" },
+            { autore: "Alessandro La Cava", canzone: "Per sempre sì", artista: "Sal Da Vinci" },
+            { autore: "Federica Abbate", canzone: "Per sempre sì", artista: "Sal Da Vinci" },
+            { autore: "Merk & Kremont", canzone: "Per sempre sì", artista: "Sal Da Vinci" },
+            { autore: "E. Maimone", canzone: "Per sempre sì", artista: "Sal Da Vinci" },
+            { autore: "Samurai Jay", canzone: "Ossessione", artista: "Samurai Jay" },
+            { autore: "Salvatore Sellitti", canzone: "Ossessione", artista: "Samurai Jay" },
+            { autore: "Luca Stocco", canzone: "Ossessione", artista: "Samurai Jay" },
+            { autore: "Vittorio Coppola", canzone: "Ossessione", artista: "Samurai Jay" },
+            { autore: "Adam Sayf Viacava", canzone: "Tu mi piaci tanto", artista: "Sayf" },
+            { autore: "Luca Di Blasi", canzone: "Tu mi piaci tanto", artista: "Sayf" },
+            { autore: "Giorgio De Lauri", canzone: "Tu mi piaci tanto", artista: "Sayf" },
+            { autore: "Serena Brancale", canzone: "Qui con me", artista: "Serena Brancale" },
+            { autore: "Noemi Bruno", canzone: "Qui con me", artista: "Serena Brancale" },
+            { autore: "Alfredo Bruno", canzone: "Qui con me", artista: "Serena Brancale" },
+            { autore: "Salvatore Mineo", canzone: "Qui con me", artista: "Serena Brancale" },
+            { autore: "Carlo Avarello", canzone: "Qui con me", artista: "Serena Brancale" },
+            { autore: "Fabio Barnaba", canzone: "Qui con me", artista: "Serena Brancale" },
+            { autore: "Tommaso Paradiso", canzone: "I romantici", artista: "Tommaso Paradiso" },
+            { autore: "Davide Petrella", canzone: "I romantici", artista: "Tommaso Paradiso" },
+            { autore: "Davide Simonetta", canzone: "I romantici", artista: "Tommaso Paradiso" },
+            { autore: "Pietro Morandi (Tredici Pietro)", canzone: "Uomo che cade", artista: "Tredici Pietro" },
+            { autore: "Antonio Di Martino", canzone: "Uomo che cade", artista: "Tredici Pietro" },
+            { autore: "Marco Spaggiari", canzone: "Uomo che cade", artista: "Tredici Pietro" },
+            { autore: "Angelica Bove", canzone: "Mattone", artista: "Angelica Bove" },
+            { autore: "Federico Nardelli", canzone: "Mattone", artista: "Angelica Bove" },
+            { autore: "Matteo Pierotti", canzone: "Mattone", artista: "Angelica Bove" },
+            { autore: "N. Cervellin (Soniko)", canzone: "Nei miei DM", artista: "Blind, El Ma & Soniko" },
+            { autore: "F. P. Rujan (Blind)", canzone: "Nei miei DM", artista: "Blind, El Ma & Soniko" },
+            { autore: "B. Stanco", canzone: "Nei miei DM", artista: "Blind, El Ma & Soniko" },
+            { autore: "D. Koumanova", canzone: "Nei miei DM", artista: "Blind, El Ma & Soniko" },
+            { autore: "Antonio Mazzariello", canzone: "Manifestazione d'amore", artista: "Mazzariello" },
+            { autore: "Leonardo Lamacchia", canzone: "Laguna", artista: "Nicolò Filippucci" },
+            { autore: "Riccardo Schiara", canzone: "Laguna", artista: "Nicolò Filippucci" },
+            { autore: "Gianmarco Grande", canzone: "Laguna", artista: "Nicolò Filippucci" }
+        ];
+
+        // Mappatura Genere per evidenziare il divario
+        const genderMap = {
+            "Rosalba Pippa (Arisa)": "F", "L. Cerri": "F", "M. Ungarelli": "F",
+            "C.A. Dolci": "F", "D. Piccirillo": "F", "F. Rossi": "F",
+            "Margherita Carducci (Ditonellapiaga)": "F", "Federica Abbate": "F",
+            "Claudia Lagona (Levante)": "F", "Malika Ayane": "F", "Sara Mattei (Mara Sattei)": "F",
+            "Letizia Cesarini (Maria Antonietta)": "F", "Serena Brancale": "F", "Noemi Bruno": "F",
+            "Angelica Bove": "F", "D. Koumanova": "F"
+        };
+
+        let network = null;
+        let nodesDataset = new vis.DataSet();
+        let edgesDataset = new vis.DataSet();
+        let currentHighlightedGender = null;
+        let isSidebarOpen = true; // Stato iniziale della sidebar
+        
+        let authorStats = {};
+        let songStats = {};
+
+        // Plugin inline di Chart.js per disegnare le percentuali al centro degli spicchi
+        const pieLabelsPlugin = {
+            id: 'pieLabels',
+            afterDraw: function(chart) {
+                const ctx = chart.ctx;
+                chart.data.datasets.forEach((dataset, i) => {
+                    chart.getDatasetMeta(i).data.forEach((element, index) => {
+                        const dataVal = dataset.data[index];
+                        if(dataVal === 0) return;
+                        const total = dataset.data.reduce((a, b) => a + b, 0);
+                        const percentage = Math.round((dataVal / total) * 100) + '%';
+                        
+                        const {x, y} = element.tooltipPosition();
+                        ctx.fillStyle = '#ffffff';
+                        ctx.font = 'bold 16px Inter'; // Ingrandito testo percentuale
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(percentage, x, y);
+                    });
+                });
+            }
+        };
+
+        // Gestione apertura e chiusura della Sidebar
+        function toggleSidebar() {
+            isSidebarOpen = !isSidebarOpen;
+            const sidebar = document.getElementById('sidebar');
+            const icon = document.getElementById('sidebarToggleIcon');
+            
+            if (isSidebarOpen) {
+                sidebar.style.marginLeft = '0px';
+                icon.classList.replace('text-slate-500', 'text-slate-300');
+            } else {
+                sidebar.style.marginLeft = '-520px'; // Aggiornato alla nuova larghezza (520px)
+                icon.classList.replace('text-slate-300', 'text-slate-500');
+            }
+            
+            // Riposiziona e adatta la telecamera del grafo al nuovo spazio centrale
+            setTimeout(() => {
+                if (network) {
+                    network.fit({ animation: { duration: 600, easingFunction: 'easeInOutQuad' } });
+                }
+            }, 500);
+        }
+
+        // Processamento Dati base
+        function processData() {
+            authorStats = {};
+            songStats = {};
+
+            rawData.forEach(item => {
+                let gender = genderMap[item.autore] || "M";
+                if (!authorStats[item.autore]) authorStats[item.autore] = { count: 0, songs: [], gender: gender };
+                authorStats[item.autore].count += 1;
+                authorStats[item.autore].songs.push(item.canzone);
+
+                if (!songStats[item.canzone]) {
+                    songStats[item.canzone] = { count: 0, authors: [], artista: item.artista, femaleCount: 0, maleCount: 0 };
+                }
+                songStats[item.canzone].count += 1;
+                songStats[item.canzone].authors.push(item.autore);
+                
+                if (gender === 'F') songStats[item.canzone].femaleCount += 1;
+                else songStats[item.canzone].maleCount += 1;
+            });
+        }
+
+        // Creazione Nodi e Archi salvando i colori originali per poterli "spegnere" dopo
+        function buildGraphData(minSongsFilter) {
+            let nodes = [];
+            let edges = [];
+            let validSongs = new Set();
+            let tooltipDataMap = {};
+
+            // Autori
+            for (const [author, data] of Object.entries(authorStats)) {
+                if (data.count >= minSongsFilter) {
+                    let baseColor = data.gender === 'F' ? '#a855f7' : '#14b8a6'; // Viola o Ottanio
+                    let borderColor = data.gender === 'F' ? '#c084fc' : '#2dd4bf';
+                    let term = data.gender === 'F' ? 'Autrice' : 'Autore';
+                    
+                    tooltipDataMap[`auth_${author}`] = `<div class="font-bold text-[20px] mb-1" style="color: ${baseColor}">${author}</div>
+                        ${term} di <span class="font-bold text-white">${data.count}</span> brani in gara:<br>
+                        <ul class="pl-4 mt-2 mb-0 text-slate-300 space-y-1">
+                            ${data.songs.map(s => `<li><i>${s}</i></li>`).join('')}
+                        </ul>`;
+
+                    let originalColor = { background: baseColor, border: borderColor };
+                    // Base del font aumentata a 26px per gli autori e stroke rinforzato
+                    let originalFont = { color: '#f8fafc', size: 26, strokeWidth: 4, strokeColor: '#0b1120' };
+
+                    nodes.push({
+                        id: `auth_${author}`,
+                        label: author,
+                        group: 'authors',
+                        value: data.count, 
+                        color: originalColor,
+                        originalColor: originalColor,
+                        font: originalFont,
+                        originalFont: originalFont,
+                        isSong: false,
+                        gender: data.gender
+                    });
+                    
+                    data.songs.forEach(song => {
+                        validSongs.add(song);
+                        edges.push({ 
+                            id: `edge_${author}_${song}`, 
+                            from: `auth_${author}`, 
+                            to: `song_${song}` 
+                        });
+                    });
+                }
+            }
+
+            // Canzoni
+            validSongs.forEach(song => {
+                let sData = songStats[song];
+                let dominantColor = '#475569'; // Neutro Slate
+
+                tooltipDataMap[`song_${song}`] = `<div class="font-bold text-[20px] mb-1 text-slate-100">"${song}"</div>
+                    Interprete: <span class="text-white font-medium">${sData.artista}</span><br><br>
+                    Team di scrittura:<br>
+                    <span class="text-slate-300 block mt-1 leading-snug">
+                        ${sData.authors.join(' <span class="text-slate-500">•</span> ')}
+                    </span>`;
+
+                let originalColor = { background: dominantColor, border: '#64748b' };
+                // Font delle canzoni ingrandito notevolmente a 22px
+                let originalFont = { color: '#cbd5e1', size: 22, strokeWidth: 3, strokeColor: '#0b1120' };
+
+                nodes.push({
+                    id: `song_${song}`,
+                    label: song,
+                    group: 'songs',
+                    color: originalColor,
+                    originalColor: originalColor,
+                    font: originalFont,
+                    originalFont: originalFont,
+                    isSong: true
+                });
+            });
+
+            return { nodes, edges, tooltipDataMap };
+        }
+
+        let customTooltips = {};
+
+        // Inizializzazione Rete
+        function initNetwork() {
+            let container = document.getElementById('network_graph');
+            let data = { nodes: nodesDataset, edges: edgesDataset };
+            
+            let options = {
+                nodes: {
+                    // Scala ingrandita sensibilmente (font minimo garantito a 22px, massimo 36px per i label auto-scalati)
+                    scaling: { min: 16, max: 55, label: { enabled: true, min: 22, max: 36 } }, 
+                    borderWidth: 2,
+                    shadow: { enabled: true, color: 'rgba(0,0,0,0.8)', size: 15, x: 0, y: 5 }
+                },
+                groups: {
+                    authors: { shape: 'dot' },
+                    songs: { shape: 'square', size: 16 } // Icona base della canzone più grande per matchare col testo
+                },
+                edges: {
+                    width: 1.5,
+                    color: { color: '#334155', highlight: '#94a3b8', opacity: 0.8 },
+                    smooth: { type: 'continuous' }
+                },
+                physics: {
+                    solver: 'barnesHut',
+                    barnesHut: {
+                        gravitationalConstant: -10000, 
+                        centralGravity: 0.05,        
+                        springLength: 250,           
+                        springConstant: 0.04,
+                        damping: 0.1,
+                        avoidOverlap: 1
+                    },
+                    stabilization: { iterations: 300 }
+                },
+                interaction: { hover: true, tooltipDelay: 100, zoomView: true }
+            };
+
+            network = new vis.Network(container, data, options);
+            
+            // Gestione Tooltip Custom per il grafo
+            const tooltipEl = document.getElementById('custom-tooltip');
+            
+            network.on("hoverNode", function (params) {
+                if (customTooltips[params.node]) {
+                    tooltipEl.innerHTML = customTooltips[params.node];
+                    tooltipEl.style.visibility = 'visible';
+                    tooltipEl.style.opacity = '1';
+                }
+            });
+
+            network.on("blurNode", function () {
+                tooltipEl.style.visibility = 'hidden';
+                tooltipEl.style.opacity = '0';
+            });
+
+            container.addEventListener('mousemove', function(e) {
+                if (tooltipEl.style.visibility === 'visible') {
+                    // Impostiamo sempre l'ancoraggio base verso l'alto
+                    let transformStr = 'translate(-50%, calc(-100% - 20px))';
+                    // Se siamo troppo vicini al margine superiore della finestra, spostiamo il tooltip sotto al mouse
+                    if (e.clientY < 150) {
+                        transformStr = 'translate(-50%, 20px)';
+                    }
+                    tooltipEl.style.transform = transformStr;
+                    tooltipEl.style.left = e.clientX + 'px';
+                    tooltipEl.style.top = e.clientY + 'px';
+                }
+            });
+        }
+
+        // Funzione per Spegnere (Dim) il resto e illuminare solo il genere selezionato
+        function highlightGender(gender) {
+            if (currentHighlightedGender === gender) {
+                // Se ri-clicchiamo, ripristina tutto
+                currentHighlightedGender = null;
+                let nodeUpdates = [];
+                nodesDataset.forEach(node => {
+                    nodeUpdates.push({ id: node.id, color: node.originalColor, font: node.originalFont });
+                });
+                nodesDataset.update(nodeUpdates);
+                
+                let edgeUpdates = [];
+                edgesDataset.forEach(edge => {
+                    edgeUpdates.push({ id: edge.id, color: { color: '#334155', opacity: 0.8 } });
+                });
+                edgesDataset.update(edgeUpdates);
+                return;
+            }
+            
+            currentHighlightedGender = gender;
+            let nodeUpdates = [];
+            let activeSongs = new Set();
+            
+            // Prima passata: individua i brani toccati dal genere selezionato
+            nodesDataset.forEach(node => {
+                if (!node.isSong && node.gender === gender) {
+                    authorStats[node.label].songs.forEach(s => activeSongs.add(`song_${s}`));
+                }
+            });
+
+            // Seconda passata: aggiorna l'estetica dei Nodi ("luce" o "ombra")
+            nodesDataset.forEach(node => {
+                let isActive = false;
+                if (!node.isSong) {
+                    isActive = (node.gender === gender);
+                } else {
+                    isActive = activeSongs.has(node.id);
+                }
+
+                if (isActive) {
+                    // Mantieni i colori brillanti originali
+                    nodeUpdates.push({ id: node.id, color: node.originalColor, font: node.originalFont });
+                } else {
+                    // Spegni gli altri nodi (Grigio scuro)
+                    nodeUpdates.push({ 
+                        id: node.id, 
+                        color: { background: 'rgba(30, 41, 59, 0.4)', border: 'rgba(51, 65, 85, 0.4)' },
+                        font: { color: 'rgba(148, 163, 184, 0.1)', strokeWidth: 0 }
+                    });
+                }
+            });
+            nodesDataset.update(nodeUpdates);
+
+            // Passata finale: aggiorna gli Archi per colorare di neon le connessioni giuste
+            let edgeUpdates = [];
+            edgesDataset.forEach(edge => {
+                let authorNode = nodesDataset.get(edge.from);
+                if (authorNode && authorNode.gender === gender) {
+                    let highlightColor = gender === 'F' ? 'rgba(168,85,247,0.9)' : 'rgba(20,184,166,0.9)'; // Viola intenso o Ottanio brillante
+                    edgeUpdates.push({ id: edge.id, color: { color: highlightColor, opacity: 1 } });
+                } else {
+                    edgeUpdates.push({ id: edge.id, color: { color: '#1e293b', opacity: 0.05 } });
+                }
+            });
+            edgesDataset.update(edgeUpdates);
+        }
+
+        function initPieChart() {
+            let totalF = Object.values(authorStats).filter(a => a.gender === 'F').length;
+            let totalM = Object.values(authorStats).filter(a => a.gender === 'M').length;
+
+            const ctx = document.getElementById('genderPieChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'pie',
+                data: {
+                    labels: ['Autrici', 'Autori'], // Etichette interne per la logica di ChartJS
+                    datasets: [{
+                        data: [totalF, totalM],
+                        backgroundColor: ['#a855f7', '#14b8a6'],
+                        borderWidth: 0,
+                        hoverOffset: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    layout: {
+                        padding: 10
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            enabled: false, 
+                            external: function(context) {
+                                const {chart, tooltip} = context;
+                                const tooltipEl = document.getElementById('custom-tooltip');
+
+                                if (tooltip.opacity === 0) {
+                                    tooltipEl.style.visibility = 'hidden';
+                                    tooltipEl.style.opacity = '0';
+                                    return;
+                                }
+
+                                const dataIndex = tooltip.dataPoints[0].dataIndex;
+                                const dataset = chart.data.datasets[0];
+                                const value = dataset.data[dataIndex];
+                                const total = dataset.data.reduce((a, b) => a + b, 0);
+                                const percentage = ((value / total) * 100).toFixed(1) + '%';
+                                const color = dataset.backgroundColor[dataIndex];
+                                
+                                // Gestione esplicita label nel tooltip in base alla fetta (Autrice / Autore)
+                                const genderTitle = dataIndex === 0 ? 'Autrice' : 'Autore';
+                                const countLabel = dataIndex === 0 ? 'Numero di autrici' : 'Numero di autori';
+
+                                tooltipEl.innerHTML = `
+                                    <div class="font-bold text-[20px] mb-1 flex items-center gap-2" style="color: ${color}">
+                                        <div class="w-4 h-4 rounded-full" style="background-color: ${color}"></div>
+                                        ${genderTitle}
+                                    </div>
+                                    ${countLabel}: <span class="font-bold text-white">${value}</span><br>
+                                    Rappresentano il <span class="font-bold text-white">${percentage}</span> del totale in gara.
+                                `;
+
+                                const position = chart.canvas.getBoundingClientRect();
+                                
+                                // Gestione dinamica dello spazio in altezza per il Pie Chart
+                                let transformStr = 'translate(-50%, calc(-100% - 20px))';
+                                let topPos = position.top + tooltip.caretY;
+                                
+                                if (topPos < 150) {
+                                    transformStr = 'translate(-50%, 20px)'; // Disegna verso il basso se non c'è spazio
+                                }
+                                
+                                tooltipEl.style.transform = transformStr;
+                                tooltipEl.style.visibility = 'visible';
+                                tooltipEl.style.opacity = '1';
+                                tooltipEl.style.left = position.left + tooltip.caretX + 'px';
+                                tooltipEl.style.top = topPos + 'px';
+                            }
+                        }
+                    },
+                    onHover: (event, elements) => {
+                        event.native.target.style.cursor = elements.length ? 'pointer' : 'default';
+                    },
+                    onClick: (event, elements) => {
+                        if (elements.length > 0) {
+                            const index = elements[0].index;
+                            const targetGender = index === 0 ? 'F' : 'M';
+                            highlightGender(targetGender);
+                        } else {
+                            // Se clicchi fuori dal grafico, resetta
+                            if (currentHighlightedGender) highlightGender(currentHighlightedGender); 
+                        }
+                    }
+                },
+                plugins: [pieLabelsPlugin]
+            });
+        }
+
+        // Popolamento Classifiche con STACKED BARCHART 
+        function renderLists() {
+            // Rank Autori
+            let topAuthors = Object.keys(authorStats)
+                .map(auth => ({ name: auth, data: authorStats[auth] }))
+                .sort((a, b) => b.data.count - a.data.count);
+            
+            let maxAuthCount = topAuthors.length > 0 ? topAuthors[0].data.count : 1;
+
+            let htmlAuth = '';
+            topAuthors.forEach(item => {
+                let isFemale = item.data.gender === 'F';
+                let barColor = isFemale ? 'bg-[#a855f7]' : 'bg-[#14b8a6]';
+                let textColor = isFemale ? 'text-[#a855f7]' : 'text-[#14b8a6]';
+                let p = (item.data.count / maxAuthCount) * 100;
+                
+                htmlAuth += `
+                <div class="list-item p-4 rounded-lg bg-dark-900 border border-dark-700 flex flex-col gap-2.5" onclick="focusNode('auth_${item.name}')">
+                    <div class="flex justify-between items-center text-lg">
+                        <span class="font-medium text-slate-200 truncate pr-2">${item.name}</span>
+                        <span class="font-bold ${textColor}">${item.data.count} brani</span>
+                    </div>
+                    <!-- BarChart Genere (Ingrandita) -->
+                    <div class="w-full bg-dark-800 rounded-full h-2 overflow-hidden">
+                        <div class="${barColor} h-full rounded-full transition-all duration-500" style="width: ${p}%"></div>
+                    </div>
+                </div>`;
+            });
+            document.getElementById('authorRanking').innerHTML = htmlAuth;
+
+            // Rank Canzoni - CON STACKED BARCHART
+            let topSongs = Object.keys(songStats)
+                .map(song => ({ name: song, data: songStats[song] }))
+                .sort((a, b) => b.data.count - a.data.count);
+                
+            let maxSongCount = topSongs.length > 0 ? topSongs[0].data.count : 1;
+
+            let htmlSongs = '';
+            topSongs.forEach(item => {
+                let pFemale = (item.data.femaleCount / maxSongCount) * 100;
+                let pMale = (item.data.maleCount / maxSongCount) * 100;
+                
+                htmlSongs += `
+                <div class="list-item p-4 rounded-lg bg-dark-900 border border-dark-700 flex flex-col gap-2.5" onclick="focusNode('song_${item.name.replace(/'/g, "\\'")}')" title="Composto da: ${item.data.femaleCount} autrici (Donna), ${item.data.maleCount} autori (Uomo)">
+                    <div class="flex justify-between items-start text-lg">
+                        <div class="flex flex-col truncate pr-2">
+                            <span class="font-medium text-slate-200 truncate">"${item.name}"</span>
+                            <span class="text-sm text-slate-400 truncate mt-1">di ${item.data.artista}</span>
+                        </div>
+                        <span class="font-bold shrink-0 text-slate-300">${item.data.count} tot.</span>
+                    </div>
+                    <!-- Stacked BarChart Canzoni (Ingrandita) -->
+                    <div class="w-full bg-dark-800 rounded-full h-[10px] overflow-hidden mt-1 flex">
+                        <div class="bg-[#a855f7] h-full transition-all duration-500" style="width: ${pFemale}%"></div>
+                        <div class="bg-[#14b8a6] h-full transition-all duration-500" style="width: ${pMale}%"></div>
+                    </div>
+                </div>`;
+            });
+            document.getElementById('songRanking').innerHTML = htmlSongs;
+        }
+
+        function focusNode(nodeId) {
+            if (!nodesDataset.get(nodeId)) {
+                document.getElementById('filterSelect').value = "1";
+                applyFilter();
+            }
+            network.selectNodes([nodeId]);
+            network.focus(nodeId, { scale: 1.2, animation: { duration: 800, easingFunction: 'easeInOutQuad' }});
+        }
+
+        function resetView() {
+            if (currentHighlightedGender) highlightGender(currentHighlightedGender); // Reset Highlight se attivo
+            network.fit({ animation: { duration: 800, easingFunction: 'easeInOutQuad' } });
+            network.unselectAll();
+        }
+
+        function applyFilter() {
+            currentHighlightedGender = null;
+            let filterVal = parseInt(document.getElementById('filterSelect').value);
+            let graphData = buildGraphData(filterVal);
+            
+            customTooltips = graphData.tooltipDataMap;
+            
+            nodesDataset.clear();
+            edgesDataset.clear();
+            nodesDataset.add(graphData.nodes);
+            edgesDataset.add(graphData.edges);
+            
+            setTimeout(() => network.fit({animation: true}), 400);
+        }
+
+        window.onload = () => {
+            processData();
+            initPieChart();
+            renderLists();
+            initNetwork();
+            applyFilter(); 
+        };
+    </script>
+</body>
+</html>
